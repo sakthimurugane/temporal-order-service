@@ -1,0 +1,11 @@
+server:
+  port: 8080
+
+temporal:
+  target: ${TEMPORAL_ADDRESS:127.0.0.1:7233}
+  namespace: ${TEMPORAL_NAMESPACE:default}
+
+orders:
+  worker:
+    # false on API-only deployments; true on worker deployments
+    enabled: ${ORDERS_WORKER_ENABLED:true}
