@@ -4,6 +4,8 @@ import com.example.orders.activities.InMemoryBackends
 import com.example.orders.worker.TemporalDataConverter
 import com.example.orders.worker.Workers
 import com.example.orders.workflow.TaskQueues
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts
+import io.grpc.netty.shaded.io.netty.handler.ssl.util.InsecureTrustManagerFactory
 import io.temporal.client.WorkflowClient
 import io.temporal.client.WorkflowClientOptions
 import io.temporal.serviceclient.WorkflowServiceStubs
@@ -20,8 +22,45 @@ class TemporalConfig {
 
     /** gRPC connection to the Temporal frontend (or Temporal Cloud: add mTLS / API key here). */
     @Bean(destroyMethod = "shutdown")
-    fun workflowServiceStubs(@Value("\${temporal.target}") target: String): WorkflowServiceStubs =
-        WorkflowServiceStubs.newServiceStubs(WorkflowServiceStubsOptions.newBuilder().setTarget(target).build())
+    fun workflowServiceStubs(
+        @Value("\${temporal.target}") target: String,
+        @Value("\${temporal.api-key:}") apiKey: String,
+        @Value("\${temporal.tls-server-name:}") tlsServerName: String,
+        @Value("\${temporal.enable-https:#{null}}") enableHttps: Boolean?,
+        @Value("\${temporal.disable-tls-verification:false}") disableTlsVerification: Boolean,
+    ): WorkflowServiceStubs {
+        val optionsBuilder = WorkflowServiceStubsOptions.newBuilder()
+            .setTarget(target)
+
+        val hasApiKey = apiKey.isNotBlank()
+        val hasTlsServerName = tlsServerName.isNotBlank()
+
+        if (hasApiKey) {
+            optionsBuilder.addApiKey { apiKey }
+        }
+
+        // Enable HTTPS explicitly if requested, or automatically when an API key or custom TLS server name is set
+        val useHttps = enableHttps ?: (hasApiKey || hasTlsServerName)
+        if (useHttps) {
+            optionsBuilder.setEnableHttps(true)
+
+            if (disableTlsVerification) {
+                val sslContext = GrpcSslContexts
+                    .forClient()
+                    .trustManager(InsecureTrustManagerFactory.INSTANCE)
+                    .build()
+                optionsBuilder.setSslContext(sslContext)
+            }
+        }
+
+        if (hasTlsServerName) {
+            optionsBuilder.setChannelInitializer { channelBuilder ->
+                channelBuilder.overrideAuthority(tlsServerName)
+            }
+        }
+
+        return WorkflowServiceStubs.newServiceStubs(optionsBuilder.build())
+    }
 
     /** The client starts workflows and sends signals / updates / queries. Thread-safe, share it. */
     @Bean
